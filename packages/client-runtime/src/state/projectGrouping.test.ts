@@ -1,5 +1,6 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CALM_HOST_PRESSURE, type HostPressure } from "@t3tools/contracts/resourceTelemetry";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { mSource, type M } from "gt-i18n";
@@ -92,6 +93,93 @@ describe("load balancing shared project machines", () => {
         now,
       ),
     ).toBeNull();
+  });
+
+  it("skips severely pressured or macOS memory-warned hosts even when alwaysOn and CPU looks low", () => {
+    const withPressure = (overrides: Partial<HostPressure>): HostPressure => ({
+      ...CALM_HOST_PRESSURE,
+      ...overrides,
+    });
+    const calmLaptop = {
+      environmentId: "calm-laptop",
+      resources,
+      weight: 50,
+      alwaysOn: false,
+      pressure: CALM_HOST_PRESSURE,
+    };
+    const severeCpuServer = {
+      environmentId: "severe-cpu-server",
+      resources: { ...resources, cpuCount: 10, cpuUtilization: 0.31 },
+      weight: 100,
+      alwaysOn: true,
+      pressure: withPressure({ cpu: "severe" }),
+    };
+    const severeDiskServer = {
+      environmentId: "severe-disk-server",
+      resources,
+      weight: 100,
+      alwaysOn: true,
+      pressure: withPressure({ disk: "severe", diskFreeBytes: 512 * 1024 ** 2 }),
+    };
+    const severeIoServer = {
+      environmentId: "severe-io-server",
+      resources,
+      weight: 100,
+      alwaysOn: true,
+      pressure: withPressure({ io: "severe" }),
+    };
+    const severeMemoryServer = {
+      environmentId: "severe-memory-server",
+      resources,
+      weight: 100,
+      alwaysOn: true,
+      pressure: withPressure({ memory: "severe", macOSMemory: null }),
+    };
+    const macMemoryWarnedServer = {
+      environmentId: "mac-memory-warned",
+      resources,
+      weight: 100,
+      alwaysOn: true,
+      pressure: withPressure({
+        memory: "elevated",
+        macOSMemory: { since: now - 5_000, agentBytes: 2 * gib },
+      }),
+    };
+
+    expect(
+      chooseLoadBalancedEnvironment(
+        [
+          severeCpuServer,
+          severeDiskServer,
+          severeIoServer,
+          severeMemoryServer,
+          macMemoryWarnedServer,
+        ],
+        now,
+      ),
+    ).toBeNull();
+    expect(chooseLoadBalancedEnvironment([severeCpuServer, calmLaptop], now)).toBe("calm-laptop");
+    expect(chooseLoadBalancedEnvironment([macMemoryWarnedServer, calmLaptop], now)).toBe(
+      "calm-laptop",
+    );
+  });
+
+  it("prefers calm machines over elevated pressure while keeping elevated eligible", () => {
+    const elevated = {
+      environmentId: "elevated",
+      resources,
+      weight: 50,
+      pressure: { ...CALM_HOST_PRESSURE, cpu: "elevated" as const },
+    };
+    const calm = {
+      environmentId: "calm",
+      resources,
+      weight: 50,
+      pressure: CALM_HOST_PRESSURE,
+    };
+
+    expect(chooseLoadBalancedEnvironment([elevated, calm], now)).toBe("calm");
+    expect(chooseLoadBalancedEnvironment([elevated], now)).toBe("elevated");
   });
 });
 const repositoryIdentity = {

@@ -18,11 +18,13 @@ const hostResourcesAtom = Atom.family((environmentIdsKey: string) =>
       environmentIdsKey === "" ? [] : (environmentIdsKey.split("\n") as EnvironmentId[])
     ).map((environmentId) => {
       const result = get(serverEnvironment.hostResources({ environmentId, input: {} }));
+      const config = get(serverEnvironment.configValueAtom(environmentId));
       return {
         environmentId,
         resources: result._tag === "Success" ? result.value : null,
         receivedAt: result._tag === "Success" ? result.timestamp : 0,
-        alwaysOn: get(serverEnvironment.configValueAtom(environmentId))?.environment.alwaysOn,
+        alwaysOn: config?.environment.alwaysOn,
+        pressure: config?.hostPressure,
         pending: result._tag === "Initial" || result.waiting,
         failed: result._tag === "Failure",
       };
@@ -60,13 +62,14 @@ export function useLoadBalancedEnvironment(
           serverEnvironment.hostResources({ environmentId, input: {} }),
           { refresh: true, reportFailure: false, signal: AbortSignal.timeout(5_000) },
         );
+        const config = registry.get(serverEnvironment.configValueAtom(environmentId));
         return {
           environmentId,
           resources: result._tag === "Success" ? result.value : null,
           receivedAt: Date.now(),
           weight: weights[environmentId] ?? 50,
-          alwaysOn: registry.get(serverEnvironment.configValueAtom(environmentId))?.environment
-            .alwaysOn,
+          alwaysOn: config?.environment.alwaysOn,
+          pressure: config?.hostPressure,
         };
       }),
     );
